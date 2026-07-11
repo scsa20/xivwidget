@@ -12,7 +12,7 @@ public class Program
     private InteractionService? _interactionService;
     private IServiceProvider? _services;
 
-    public static Task Main(string[] args) => new Program().MainAsync();
+    public static Task Main() => new Program().MainAsync();
 
     public async Task MainAsync()
     {
@@ -54,7 +54,7 @@ public class Program
 
     private Task Log(LogMessage message)
     {
-        Console.WriteLine(message.ToString());
+        Console.WriteLine(message);
         return Task.CompletedTask;
     }
 
@@ -87,7 +87,15 @@ public class Program
             Console.WriteLine($"Exception handling interaction: {ex}");
             if (interaction.Type == InteractionType.ApplicationCommand)
             {
-                await interaction.GetOriginalResponseAsync().ContinueWith(async (msg) => await msg.Result.DeleteAsync());
+                try
+                {
+                    var originalResponse = await interaction.GetOriginalResponseAsync();
+                    await originalResponse.DeleteAsync();
+                }
+                catch
+                {
+                    // Ignore cleanup failures for already-deleted responses.
+                }
             }
         }
     }

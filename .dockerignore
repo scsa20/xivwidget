@@ -1,0 +1,21 @@
+# Version control and local tooling
+.git/
+.gitignore
+.vscode/
+.vs/
+
+# Build output and local artifacts
+bin/
+obj/
+*.user
+*.suo
+*.cache
+
+# Environment and local data
+.env
+.env.*
+*.db
+*.log
+
+# Documentation and editor files
+README.md

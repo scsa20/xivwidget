@@ -6,9 +6,8 @@ using NetStone;
 using NetStone.Model.Parseables.Character;
 using NetStone.Model.Parseables.Character.ClassJob;
 using NetStone.Search.Character;
-using System.Text.Json;
-using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Text.Json;
 
 namespace XivWidget.Modules;
 
@@ -17,13 +16,13 @@ namespace XivWidget.Modules;
 [CommandContextType(InteractionContextType.BotDm, InteractionContextType.PrivateChannel, InteractionContextType.Guild)]
 public class WidgetModule : InteractionModuleBase<SocketInteractionContext>
 {
-    private LodestoneClient client;
-    private DatabaseService _db;
-    private FFLogsService _fflogs;
+    private readonly LodestoneClient _lodestoneClient;
+    private readonly DatabaseService _db;
+    private readonly FFLogsService _fflogs;
 
-    public WidgetModule(LodestoneClient client, DatabaseService db, FFLogsService fflogs)
+    public WidgetModule(LodestoneClient lodestoneClient, DatabaseService db, FFLogsService fflogs)
     {
-        this.client = client;
+        _lodestoneClient = lodestoneClient;
         _db = db;
         _fflogs = fflogs;
     }
@@ -37,7 +36,7 @@ public class WidgetModule : InteractionModuleBase<SocketInteractionContext>
         string normalizedCharacterString = string.Join(" ", $"{firstname} {lastname}".Split(' ')
             .Select(w => w.Length > 0 ? char.ToUpper(w[0]) + w.Substring(1).ToLower() : w));
 
-        var searchResponse = await client.SearchCharacter(new CharacterSearchQuery()
+        var searchResponse = await _lodestoneClient.SearchCharacter(new CharacterSearchQuery()
         {
             CharacterName = normalizedCharacterString,
             World = world
@@ -56,7 +55,7 @@ public class WidgetModule : InteractionModuleBase<SocketInteractionContext>
         {
             Style = ButtonStyle.Link,
             Label = "Authorize",
-            Url = $"https://discord.com/oauth2/authorize?client_id=1509844130082062396&response_type=token&scope=openid+sdk.social_layer"
+            Url = $"https://discord.com/oauth2/authorize?client_id={DiscordApplicationId}&response_type=token&scope=openid+sdk.social_layer"
         };
 
         var lodestoneButton = new ButtonBuilder()
@@ -94,7 +93,7 @@ public class WidgetModule : InteractionModuleBase<SocketInteractionContext>
         await DeferAsync(ephemeral: true);
 
         string expectedToken = verificationToken(Context.User.Id);
-        var character = await client.GetCharacter(lodestoneId);
+        var character = await _lodestoneClient.GetCharacter(lodestoneId);
 
         if (character != null && character.Bio.Contains(expectedToken))
         {
@@ -108,53 +107,39 @@ public class WidgetModule : InteractionModuleBase<SocketInteractionContext>
                 Console.WriteLine($"Error syncing widget: {ex}");
             }
 
-            await FollowupAsync("""
-            Verification Successful! You can now add the widget to your profile:
-            1\. Open Discord in your browser.
-            2\. Open your browsers developer tools (CTRL + Shift + I).
-            3\. Open the Console tab.
-            4\. Type `allow pasting` into the console. This will allow you to copy the following code without having to manually type it out.
-            5\. Paste in the following code, this will add the widget to your profile:
-            ```js
-            (async ()=>{let _mods=webpackChunkdiscord_app.push([[Symbol()],{},e=>e.c]);webpackChunkdiscord_app.pop(); let findByProps=(...e)=>{for(let t of Object.values(_mods))try{if(!t.exports||t.exports===window)continue;if(e.every(e=>t.exports?.[e]))return t.exports;for(let r in t.exports)if(e.every(e=>t.exports?.[r]?.[e])&&"IntlMessagesProxy"!==t.exports[r][Symbol.toStringTag])return t.exports[r]}catch{}}; let api = Object.values(_mods).find(x => x?.exports?.Bo?.get).exports.Bo; let id = findByProps("getCurrentUser").getCurrentUser().id; let current_widgets = (await api.get("/users/" + id + "/profile")).body.widgets; if (current_widgets.map(x=>x.data?.application_id).includes("1509844130082062396")) {return console.log("Already in your widgets — remove it via Discord client to re-add");} current_widgets.unshift({"data":{"type":"application","application_id":"1509844130082062396"}}); await api.put({url:"/users/@me/widgets",body:{widgets:current_widgets}});})()
-            ```
-            6\. If there is no error, reload your Discord client using CTRL + R.
-
-            You can also customize your widget using /widget setjob and /widget setraid.
-            """, ephemeral: true);
+            await FollowupAsync(GetVerificationSuccessMessage(), ephemeral: true);
             return;
         }
 
-        await FollowupAsync("Could not verify character. Make sure you have the exact verification string in your characters bio or try again in a couple of minutes.", ephemeral: true);
+        await FollowupAsync(GetVerificationFailureMessage(), ephemeral: true);
     }
 
     [SlashCommand("refresh", "Refresh your widget data")]
     public async Task RefreshWidgetAsync()
     {
-        var lodestoneId = _db.GetLodestoneId(Context.User.Id);
-        if (string.IsNullOrEmpty(lodestoneId))
+        var lodestoneId = await GetRegisteredLodestoneIdAsync("You haven't setup your widget yet. Please use `/widget setup` first.");
+        if (lodestoneId == null)
         {
-            await RespondAsync("You haven't setup your widget yet. Please use `/widget setup` first.", ephemeral: true);
             return;
         }
 
         await DeferAsync(ephemeral: true);
         try
         {
-            var character = await client.GetCharacter(lodestoneId);
+            var character = await _lodestoneClient.GetCharacter(lodestoneId);
             if (character == null)
             {
-                await FollowupAsync("Could not fetch character data from Lodestone.", ephemeral: true);
+                await FollowupAsync(GetRefreshFailureMessage(), ephemeral: true);
                 return;
             }
 
             await SyncUserDiscordWidget(Context.User.Id, lodestoneId, character);
-            await FollowupAsync("Widget refreshed successfully!", ephemeral: true);
+            await FollowupAsync(GetRefreshSuccessMessage(), ephemeral: true);
         }
         catch (Exception ex)
         {
             Console.WriteLine($"Error refreshing widget: {ex}");
-            await FollowupAsync("An error occurred while refreshing your widget.", ephemeral: true);
+            await FollowupAsync(GetRefreshErrorMessage(), ephemeral: true);
         }
     }
 
@@ -162,10 +147,9 @@ public class WidgetModule : InteractionModuleBase<SocketInteractionContext>
     public async Task SetJobAsync(
         [Summary(description: "Your main job"), Autocomplete(typeof(JobAutocompleteHandler))] string job)
     {
-        var lodestoneId = _db.GetLodestoneId(Context.User.Id);
-        if (string.IsNullOrEmpty(lodestoneId))
+        var lodestoneId = await GetRegisteredLodestoneIdAsync("You haven't setup your widget yet. Please use `/widget setup` first.");
+        if (lodestoneId == null)
         {
-            await RespondAsync("You haven't setup your widget yet. Please use `/widget setup` first.", ephemeral: true);
             return;
         }
 
@@ -183,10 +167,9 @@ public class WidgetModule : InteractionModuleBase<SocketInteractionContext>
     public async Task SetRaidsAsync(
         [Summary(description: "Raid type to display"), Choice("Savage", "Savage"), Choice("Ultimate", "Ultimate")] string raidType)
     {
-        var lodestoneId = _db.GetLodestoneId(Context.User.Id);
-        if (string.IsNullOrEmpty(lodestoneId))
+        var lodestoneId = await GetRegisteredLodestoneIdAsync("You haven't setup your widget yet. Please use `/widget setup` first.");
+        if (lodestoneId == null)
         {
-            await RespondAsync("You haven't setup your widget yet. Please use `/widget setup` first.", ephemeral: true);
             return;
         }
 
@@ -194,56 +177,52 @@ public class WidgetModule : InteractionModuleBase<SocketInteractionContext>
         await RespondAsync($"Raid display set to **{raidType}**! Use `/widget refresh` to update your widget.", ephemeral: true);
     }
 
+    private async Task<string?> GetRegisteredLodestoneIdAsync(string notConfiguredMessage)
+    {
+        var lodestoneId = _db.GetLodestoneId(Context.User.Id);
+        if (string.IsNullOrEmpty(lodestoneId))
+        {
+            await RespondAsync(notConfiguredMessage, ephemeral: true);
+            return null;
+        }
+
+        return lodestoneId;
+    }
+
+    private static string GetVerificationSuccessMessage() => """
+            Verification Successful! You can now add the widget to your profile:
+            1\. Open Discord in your browser.
+            2\. Open your browsers developer tools (CTRL + Shift + I).
+            3\. Open the Console tab.
+            4\. Type `allow pasting` into the console. This will allow you to copy the following code without having to manually type it out.
+            5\. Paste in the following code, this will add the widget to your profile:
+            ```js
+            (async ()=>{let _mods=webpackChunkdiscord_app.push([[Symbol()],{},e=>e.c]);webpackChunkdiscord_app.pop(); let findByProps=(...e)=>{for(let t of Object.values(_mods))try{if(!t.exports||t.exports===window)continue;if(e.every(e=>t.exports?.[e]))return t.exports;for(let r in t.exports)if(e.every(e=>t.exports?.[r]?.[e])&&"IntlMessagesProxy"!==t.exports[r][Symbol.toStringTag])return t.exports[r]}catch{}}; let api = Object.values(_mods).find(x => x?.exports?.Bo?.get).exports.Bo; let id = findByProps("getCurrentUser").getCurrentUser().id; let current_widgets = (await api.get("/users/" + id + "/profile")).body.widgets; if (current_widgets.map(x=>x.data?.application_id).includes("1509844130082062396")) {return console.log("Already in your widgets — remove it via Discord client to re-add");} current_widgets.unshift({"data":{"type":"application","application_id":"1509844130082062396"}}); await api.put({url:"/users/@me/widgets",body:{widgets:current_widgets}});})()
+            ```
+            6\. If there is no error, reload your Discord client using CTRL + R.
+
+            You can also customize your widget using /widget setjob and /widget setraid.
+            """;
+
+    private static string GetVerificationFailureMessage() => "Could not verify character. Make sure you have the exact verification string in your characters bio or try again in a couple of minutes.";
+
+    private static string GetRefreshSuccessMessage() => "Widget refreshed successfully!";
+
+    private static string GetRefreshFailureMessage() => "Could not fetch character data from Lodestone.";
+
+    private static string GetRefreshErrorMessage() => "An error occurred while refreshing your widget.";
+
     private async Task SyncUserDiscordWidget(ulong discordId, string lodestoneId, LodestoneCharacter character)
     {
         var token = Environment.GetEnvironmentVariable("DISCORD_TOKEN");
         if (string.IsNullOrEmpty(token)) return;
 
-        var minionCount = 0;
-        var mountCount = 0;
-        var achievementPoints = 0;
+        var minionCount = await TryGetValueAsync(async () => (await _lodestoneClient.GetCharacterMinion(lodestoneId))?.Collectables?.Count() ?? 0, 0);
+        var mountCount = await TryGetValueAsync(async () => (await _lodestoneClient.GetCharacterMount(lodestoneId))?.Collectables?.Count() ?? 0, 0);
+        var achievementPoints = await TryGetValueAsync(async () => (await _lodestoneClient.GetCharacterAchievement(lodestoneId))?.AchievementPoints ?? 0, 0);
 
-        try
-        {
-            var minions = await client.GetCharacterMinion(lodestoneId);
-            minionCount = minions?.Collectables?.Count() ?? 0;
-        }
-        catch { }
-
-        try
-        {
-            var mounts = await client.GetCharacterMount(lodestoneId);
-            mountCount = mounts?.Collectables?.Count() ?? 0;
-        }
-        catch { }
-
-        try
-        {
-            var achievements = await client.GetCharacterAchievement(lodestoneId);
-            achievementPoints = achievements?.AchievementPoints ?? 0;
-        }
-        catch { }
-
-        var job = "";
-        var jobLevel = "";
         var mainJob = _db.GetMainJob(discordId);
-
-        try
-        {
-            var classJobInfo = await character.GetClassJobInfo();
-            if (classJobInfo != null && !string.IsNullOrEmpty(mainJob))
-            {
-                var entry = GetClassJobEntry(classJobInfo, mainJob);
-                if (entry != null)
-                {
-                    job = entry.IsJobUnlocked
-                        ? entry.Name.Split('/')[0].Trim()
-                        : entry.Name.Trim();
-                    jobLevel = entry.Level.ToString();
-                }
-            }
-        }
-        catch { }
+        var (job, jobLevel) = await GetJobSummaryAsync(character, mainJob);
 
         var raidType = _db.GetRaidType(discordId);
         var raidCleared = 0;
@@ -266,6 +245,48 @@ public class WidgetModule : InteractionModuleBase<SocketInteractionContext>
             Console.WriteLine($"Error fetching FFLogs data: {ex.Message}");
         }
 
+        var json = CreateProfilePayloadJson(character, achievementPoints, minionCount, mountCount, job, jobLevel, raidCleared, raidTotal, raidLabel);
+        var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+
+        var clientId = DiscordApplicationId;
+        var url = $"https://discord.com/api/v9/applications/{clientId}/users/{discordId}/identities/0/profile";
+
+        using var httpClient = new HttpClient();
+        httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bot", token);
+
+        var response = await httpClient.PatchAsync(url, content);
+        if (!response.IsSuccessStatusCode)
+        {
+            var resText = await response.Content.ReadAsStringAsync();
+            throw new Exception($"Discord API error: {resText}");
+        }
+    }
+
+    private string DiscordApplicationId => Environment.GetEnvironmentVariable("DISCORD_APPLICATION_ID") ?? "1509844130082062396";
+
+    private async Task<T> TryGetValueAsync<T>(Func<Task<T>> operation, T defaultValue)
+    {
+        try
+        {
+            return await operation();
+        }
+        catch
+        {
+            return defaultValue;
+        }
+    }
+
+    private string CreateProfilePayloadJson(
+        LodestoneCharacter character,
+        int achievementPoints,
+        int minionCount,
+        int mountCount,
+        string job,
+        string jobLevel,
+        int raidCleared,
+        int raidTotal,
+        string raidLabel)
+    {
         var dynamicData = new List<object>
         {
             new { type = 1, name = "full_name", value = character.Name },
@@ -294,20 +315,32 @@ public class WidgetModule : InteractionModuleBase<SocketInteractionContext>
             }
         };
 
-        var json = JsonSerializer.Serialize(payload);
-        var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+        return JsonSerializer.Serialize(payload);
+    }
 
-        var clientId = "1509844130082062396";
-        var url = $"https://discord.com/api/v9/applications/{clientId}/users/{discordId}/identities/0/profile";
-
-        using var httpClient = new HttpClient();
-        httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bot", token);
-
-        var response = await httpClient.PatchAsync(url, content);
-        if (!response.IsSuccessStatusCode)
+    private async Task<(string job, string jobLevel)> GetJobSummaryAsync(LodestoneCharacter character, string? mainJob)
+    {
+        if (string.IsNullOrWhiteSpace(mainJob))
         {
-            var resText = await response.Content.ReadAsStringAsync();
-            throw new Exception($"Discord API error: {resText}");
+            return ("", "");
+        }
+
+        try
+        {
+            var classJobInfo = await character.GetClassJobInfo();
+            if (classJobInfo == null) return ("", "");
+
+            var entry = GetClassJobEntry(classJobInfo, mainJob);
+            if (entry == null) return ("", "");
+
+            return (
+                entry.IsJobUnlocked ? entry.Name.Split('/')[0].Trim() : entry.Name.Trim(),
+                entry.Level.ToString()
+            );
+        }
+        catch
+        {
+            return ("", "");
         }
     }
 

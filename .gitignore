@@ -3,3 +3,4 @@ obj
 bin
 widget.db
 publish
+.env
