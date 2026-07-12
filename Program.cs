@@ -39,10 +39,17 @@ public class Program
         _client.InteractionCreated += InteractionCreatedAsync;
 
         var token = Environment.GetEnvironmentVariable("DISCORD_TOKEN");
+        var applicationId = Environment.GetEnvironmentVariable("DISCORD_APPLICATION_ID");
 
         if (string.IsNullOrWhiteSpace(token))
         {
             Console.WriteLine("DISCORD_TOKEN environment variable is not set");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(applicationId))
+        {
+            Console.WriteLine("DISCORD_APPLICATION_ID environment variable is not set");
             return;
         }
 

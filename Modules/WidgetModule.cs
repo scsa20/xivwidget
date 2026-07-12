@@ -189,7 +189,15 @@ public class WidgetModule : InteractionModuleBase<SocketInteractionContext>
         return lodestoneId;
     }
 
-    private static string GetVerificationSuccessMessage() => """
+    private string GetVerificationSuccessMessage()
+    {
+        var clientId = DiscordApplicationId;
+        if (string.IsNullOrWhiteSpace(clientId))
+        {
+            throw new InvalidOperationException("DISCORD_APPLICATION_ID environment variable is required.");
+        }
+
+        return """
             Verification Successful! You can now add the widget to your profile:
             1\. Open Discord in your browser.
             2\. Open your browsers developer tools (CTRL + Shift + I).
@@ -197,12 +205,13 @@ public class WidgetModule : InteractionModuleBase<SocketInteractionContext>
             4\. Type `allow pasting` into the console. This will allow you to copy the following code without having to manually type it out.
             5\. Paste in the following code, this will add the widget to your profile:
             ```js
-            (async ()=>{let _mods=webpackChunkdiscord_app.push([[Symbol()],{},e=>e.c]);webpackChunkdiscord_app.pop(); let findByProps=(...e)=>{for(let t of Object.values(_mods))try{if(!t.exports||t.exports===window)continue;if(e.every(e=>t.exports?.[e]))return t.exports;for(let r in t.exports)if(e.every(e=>t.exports?.[r]?.[e])&&"IntlMessagesProxy"!==t.exports[r][Symbol.toStringTag])return t.exports[r]}catch{}}; let api = Object.values(_mods).find(x => x?.exports?.Bo?.get).exports.Bo; let id = findByProps("getCurrentUser").getCurrentUser().id; let current_widgets = (await api.get("/users/" + id + "/profile")).body.widgets; if (current_widgets.map(x=>x.data?.application_id).includes("1509844130082062396")) {return console.log("Already in your widgets — remove it via Discord client to re-add");} current_widgets.unshift({"data":{"type":"application","application_id":"1509844130082062396"}}); await api.put({url:"/users/@me/widgets",body:{widgets:current_widgets}});})()
+            (async ()=>{let _mods=webpackChunkdiscord_app.push([[Symbol()],{},e=>e.c]);webpackChunkdiscord_app.pop(); let findByProps=(...e)=>{for(let t of Object.values(_mods))try{if(!t.exports||t.exports===window)continue;if(e.every(e=>t.exports?.[e]))return t.exports;for(let r in t.exports)if(e.every(e=>t.exports?.[r]?.[e])&&"IntlMessagesProxy"!==t.exports[r][Symbol.toStringTag])return t.exports[r]}catch{}}; let api = Object.values(_mods).find(x => x?.exports?.Bo?.get).exports.Bo; let id = findByProps("getCurrentUser").getCurrentUser().id; let current_widgets = (await api.get("/users/" + id + "/profile")).body.widgets; if (current_widgets.map(x=>x.data?.application_id).includes("{{APP_ID}}")) {return console.log("Already in your widgets — remove it via Discord client to re-add");} current_widgets.unshift({"data":{"type":"application","application_id":"{{APP_ID}}"}}); await api.put({url:"/users/@me/widgets",body:{widgets:current_widgets}});})()
             ```
             6\. If there is no error, reload your Discord client using CTRL + R.
 
             You can also customize your widget using /widget setjob and /widget setraid.
-            """;
+            """.Replace("{{APP_ID}}", clientId);
+    }
 
     private static string GetVerificationFailureMessage() => "Could not verify character. Make sure you have the exact verification string in your characters bio or try again in a couple of minutes.";
 
@@ -249,6 +258,11 @@ public class WidgetModule : InteractionModuleBase<SocketInteractionContext>
         var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
 
         var clientId = DiscordApplicationId;
+        if (string.IsNullOrEmpty(clientId))
+        {
+            throw new InvalidOperationException("DISCORD_APPLICATION_ID environment variable is required.");
+        }
+
         var url = $"https://discord.com/api/v9/applications/{clientId}/users/{discordId}/identities/0/profile";
 
         using var httpClient = new HttpClient();
@@ -262,7 +276,7 @@ public class WidgetModule : InteractionModuleBase<SocketInteractionContext>
         }
     }
 
-    private string DiscordApplicationId => Environment.GetEnvironmentVariable("DISCORD_APPLICATION_ID") ?? "1509844130082062396";
+    private string DiscordApplicationId => Environment.GetEnvironmentVariable("DISCORD_APPLICATION_ID") ?? string.Empty;
 
     private async Task<T> TryGetValueAsync<T>(Func<Task<T>> operation, T defaultValue)
     {

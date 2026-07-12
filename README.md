@@ -7,3 +7,16 @@ Displays various FFXIV stats on your Discord profile:
 ## Use
 Authorize the bot here: https://discord.com/oauth2/authorize?client_id=1509844130082062396
 Then run /widget setup in any channel. The bot will respond with further instructions to complete the setup.
+
+## Configuration
+
+Create a `.env` file with the following required values:
+
+```dotenv
+DISCORD_TOKEN=<your-discord-bot-token>
+DISCORD_APPLICATION_ID=<your-discord-application-id>
+FFLOGS_CLIENT_ID=
+FFLOGS_CLIENT_SECRET=
+```
+
+`DISCORD_APPLICATION_ID` is required for widget setup and profile synchronization.
